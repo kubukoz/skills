@@ -1,0 +1,287 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap">
+<!-- Engine for PR walkthrough pages. Do not edit per PR: page content is injected at CONTENT, diff data at DATA. -->
+<style>
+:root{
+  --bg:#f6f7f9; --surface:#ffffff; --ink:#1b2230; --muted:#5d6779; --line:#dde2ea;
+  --accent:#2f5fd0; --accent-soft:#e7eefc; --add:#e6f4ea; --add-ink:#1d6b34; --del:#fbe9e9; --del-ink:#a12b2b;
+  --ok:#1d7a44; --ok-soft:#e3f3ea; --warn:#9a5b00; --warn-soft:#fbf0dc; --skip:#5d6779; --skip-soft:#eceff4;
+  --code:#f1f3f7;
+}
+@media (prefers-color-scheme: dark){
+  :root:not([data-theme="light"]){
+    color-scheme:dark;
+    --bg:#12161d; --surface:#1a1f28; --ink:#e3e7ee; --muted:#9aa3b3; --line:#2c3340;
+    --accent:#7fa3ff; --accent-soft:#1f2a44; --add:#16301f; --add-ink:#8fd6a5; --del:#3a1c1c; --del-ink:#f0a0a0;
+    --ok:#7fd6a0; --ok-soft:#173022; --warn:#f0c070; --warn-soft:#352813; --skip:#a8b1c0; --skip-soft:#232a35;
+    --code:#141920;
+  }
+}
+:root[data-theme="dark"]{
+  color-scheme:dark;
+  --bg:#12161d; --surface:#1a1f28; --ink:#e3e7ee; --muted:#9aa3b3; --line:#2c3340;
+  --accent:#7fa3ff; --accent-soft:#1f2a44; --add:#16301f; --add-ink:#8fd6a5; --del:#3a1c1c; --del-ink:#f0a0a0;
+  --ok:#7fd6a0; --ok-soft:#173022; --warn:#f0c070; --warn-soft:#352813; --skip:#a8b1c0; --skip-soft:#232a35;
+  --code:#141920;
+}
+*{box-sizing:border-box}
+[hidden]{display:none!important}
+body{background:var(--bg);color:var(--ink);font:15px/1.55 "IBM Plex Sans",system-ui,sans-serif;margin:0;padding:32px 16px 64px}
+.wrap{max-width:980px;margin:0 auto;display:grid;gap:28px}
+h1,h2,h3{text-wrap:balance;margin:0;line-height:1.25}
+h1{font-size:26px;font-weight:600}
+h2{font-size:19px;font-weight:600}
+h3{font-size:15px;font-weight:600}
+p{margin:0;max-width:68ch}
+code,.mono{font-family:"IBM Plex Mono",ui-monospace,monospace;font-size:13px}
+p code,li code{background:var(--code);padding:1px 5px;border-radius:4px}
+.muted{color:var(--muted)}
+.eyebrow{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:500}
+header{display:grid;gap:10px}
+.meta{display:flex;flex-wrap:wrap;gap:8px 18px;color:var(--muted);font-size:13px}
+.meta b{color:var(--ink);font-weight:500}
+
+nav.steps{display:flex;flex-wrap:wrap;gap:6px}
+nav.steps button{font:inherit;font-size:13px;border:1px solid var(--line);background:var(--surface);color:var(--ink);padding:6px 12px;border-radius:999px;cursor:pointer}
+nav.steps button[aria-selected="true"]{background:var(--accent);border-color:var(--accent);color:var(--surface)}
+nav.steps button:focus-visible,button:focus-visible,select:focus-visible,input:focus-visible,summary:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+
+.panel{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:22px;display:grid;gap:16px}
+.panel-nav{display:flex;justify-content:space-between;gap:8px}
+.panel-nav button{font:inherit;font-size:13px;border:1px solid var(--line);background:transparent;color:var(--accent);padding:6px 12px;border-radius:6px;cursor:pointer}
+.panel-nav button:disabled{color:var(--muted);opacity:.5;cursor:default}
+
+ul{margin:0;padding-left:20px;display:grid;gap:6px}
+.files{display:flex;flex-wrap:wrap;gap:6px}
+.file{font-family:"IBM Plex Mono",monospace;font-size:12px;background:var(--code);border:1px solid var(--line);padding:2px 8px;border-radius:4px}
+
+details{border:1px solid var(--line);border-radius:8px;background:var(--surface)}
+details>summary{cursor:pointer;padding:10px 14px;font-size:13px;color:var(--muted);list-style:none}
+details>summary::before{content:"▸ ";color:var(--accent)}
+details[open]>summary::before{content:"▾ "}
+.diff{overflow-x:auto;border-top:1px solid var(--line);margin:0;padding:10px 0;font-family:"IBM Plex Mono",monospace;font-size:12.5px;line-height:1.5;background:var(--code);border-radius:0 0 8px 8px}
+.diff span{display:block;padding:0 14px;white-space:pre}
+.diff .a{background:var(--add);color:var(--add-ink)}
+.diff .d{background:var(--del);color:var(--del-ink)}
+
+.note{border-left:3px solid var(--warn);background:var(--warn-soft);padding:10px 14px;border-radius:0 6px 6px 0;display:grid;gap:4px}
+.note .eyebrow{color:var(--warn)}
+
+/* simulator */
+.sim{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:20px}
+@media (max-width:720px){.sim{grid-template-columns:1fr}}
+.controls{display:grid;gap:12px}
+.field{display:grid;gap:4px}
+.field label{font-size:13px;font-weight:500}
+.field .hint{font-size:12px;color:var(--muted)}
+select,input[type=range]{font:inherit;font-size:13px;width:100%}
+select{padding:6px 8px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink)}
+.range-row{display:flex;gap:10px;align-items:center}
+.range-row output{font-variant-numeric:tabular-nums;font-family:"IBM Plex Mono",monospace;font-size:12px;min-width:7ch;text-align:right}
+.trace{display:grid;gap:8px;align-content:start}
+.check{display:flex;gap:10px;align-items:flex-start;padding:8px 10px;border:1px solid var(--line);border-radius:6px;font-size:13px}
+.check .dot{flex:none;width:18px;height:18px;border-radius:50%;display:grid;place-items:center;font-size:11px;font-weight:600;margin-top:1px}
+.check.yes .dot{background:var(--ok-soft);color:var(--ok)}
+.check.no .dot{background:var(--skip-soft);color:var(--skip)}
+.check.na{opacity:.45}
+.check.na .dot{background:var(--skip-soft);color:var(--skip)}
+.result{padding:12px 14px;border-radius:8px;font-weight:600;display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+.result.go{background:var(--ok-soft);color:var(--ok)}
+.result.stop{background:var(--skip-soft);color:var(--skip)}
+.result small{font-weight:400;font-family:"IBM Plex Mono",monospace;font-size:12px}
+.bar{position:relative;height:28px;border-radius:6px;background:var(--skip-soft);overflow:hidden}
+.bar .seg{position:absolute;top:0;bottom:0}
+.bar .back{background:var(--skip-soft)}
+.bar .roll{background:linear-gradient(90deg,var(--warn-soft),var(--ok-soft))}
+.bar .after{background:var(--ok-soft)}
+.bar .mark{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--warn)}
+.bar .now{position:absolute;top:-3px;bottom:-3px;width:2px;background:var(--accent)}
+.bar-labels{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);font-variant-numeric:tabular-nums}
+
+.flow{display:flex;flex-wrap:wrap;gap:8px;align-items:center;font-size:13px}
+.flow .box{border:1px solid var(--line);background:var(--code);padding:6px 10px;border-radius:6px;font-family:"IBM Plex Mono",monospace;font-size:12px}
+.flow .box.new{border-color:var(--accent);background:var(--accent-soft)}
+.flow .arrow{color:var(--muted)}
+
+table{border-collapse:collapse;width:100%;font-size:13px}
+.tablewrap{overflow-x:auto}
+th,td{text-align:left;padding:7px 10px;border-bottom:1px solid var(--line);vertical-align:top}
+th{font-weight:500;color:var(--muted);font-size:12px;text-transform:uppercase;letter-spacing:.05em}
+
+.diffs{display:grid;gap:10px}
+.fd>summary{display:flex;gap:10px;align-items:center;flex-wrap:wrap;color:var(--ink)}
+.fd>summary .fn{font-family:"IBM Plex Mono",monospace;font-size:12.5px;word-break:break-all}
+.fd>summary .st{font-family:"IBM Plex Mono",monospace;font-size:12px;margin-left:auto}
+.st .p{color:var(--add-ink)} .st .m{color:var(--del-ink)}
+.tag{font-size:11px;padding:1px 6px;border-radius:4px;background:var(--accent-soft);color:var(--accent)}
+.dt{overflow-x:auto;border-top:1px solid var(--line);background:var(--code);border-radius:0 0 8px 8px}
+.dt table{border-collapse:collapse;width:max-content;min-width:100%;font-family:"IBM Plex Mono",monospace;font-size:12.5px;line-height:1.5}
+.dt td{border:0;padding:0 10px;white-space:pre;vertical-align:top}
+.dt td.n{color:var(--muted);text-align:right;user-select:none;font-variant-numeric:tabular-nums;padding:0 6px;opacity:.7}
+.dt tr.a td{background:var(--add)} .dt tr.a .mk{color:var(--add-ink)}
+.dt tr.d td{background:var(--del)} .dt tr.d .mk{color:var(--del-ink)}
+.dt tr.h td{color:var(--accent);background:var(--accent-soft);padding-block:2px}
+.dt tr.a td.c,.dt tr.d td.c{color:var(--ink)}
+.dt .mk{user-select:none}
+.dt tr.ann td{padding:6px 10px 8px;white-space:normal;background:var(--surface)}
+.ann-box{position:sticky;left:10px;max-width:min(68ch,calc(100vw - 90px));font-family:"IBM Plex Sans",system-ui,sans-serif;font-size:13.5px;line-height:1.5;padding:8px 12px;border-radius:0 6px 6px 0;display:grid;gap:2px;color:var(--ink)}
+.ann-box.note{border-left:3px solid var(--accent);background:var(--accent-soft)}
+.ann-box.note .eyebrow{color:var(--accent)}
+.ann-box.flag{border-left:3px solid var(--warn);background:var(--warn-soft)}
+.ann-box.flag .eyebrow{color:var(--warn)}
+.ann-box code{background:var(--code);padding:1px 5px;border-radius:4px}
+.diff-tools{display:flex;gap:8px;flex-wrap:wrap}
+.diff-tools button{font:inherit;font-size:12px;border:1px solid var(--line);background:var(--surface);color:var(--accent);padding:4px 10px;border-radius:6px;cursor:pointer}
+
+.term{all:unset;cursor:help;border-bottom:1px dotted var(--accent);color:inherit}
+.term:hover,.term:focus-visible{background:var(--accent-soft);border-bottom-style:solid}
+.term:focus-visible{outline:2px solid var(--accent);outline-offset:1px;border-radius:2px}
+#tip{position:fixed;z-index:10;background:var(--surface);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:10px 12px;font-size:13px;line-height:1.5;box-shadow:0 6px 24px rgba(15,25,45,.16);display:grid;gap:6px;pointer-events:none}
+#tip code{background:var(--code);padding:1px 4px;border-radius:4px;font-size:12px}
+.tip-h{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
+.tip-f{font-size:11px;color:var(--muted)}
+#glossary{display:grid;gap:18px}
+#g-filter{font:inherit;font-size:14px;padding:8px 10px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--ink);max-width:320px;width:100%}
+.g-group{display:grid;gap:8px}
+.g-group h3{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);font-weight:500}
+dl{margin:0;display:grid;border-top:1px solid var(--line)}
+.g-row{display:grid;grid-template-columns:minmax(150px,220px) minmax(0,1fr);gap:4px 16px;padding:10px 0;border-bottom:1px solid var(--line);scroll-margin:80px;transition:background .3s}
+@media (max-width:560px){.g-row{grid-template-columns:1fr}}
+.g-row.hit{background:var(--accent-soft)}
+dt{font-weight:600;font-size:14px}
+dd{margin:0;max-width:68ch}
+dd code{background:var(--code);padding:1px 5px;border-radius:4px;font-family:"IBM Plex Mono",monospace;font-size:12.5px}
+@media (prefers-reduced-motion:no-preference){.panel{animation:fade .18s ease-out}@keyframes fade{from{opacity:.4}to{opacity:1}}}
+</style>
+
+<!--CONTENT-->
+
+<div class="wrap" id="wrap">
+  <nav class="steps" role="tablist" id="tabs"></nav>
+  <section id="panel" class="panel" role="tabpanel"></section>
+</div>
+
+<!--DATA-->
+<script>
+const PAGE=JSON.parse(document.getElementById("page").textContent);
+const INIT=window.PAGE_INIT||{};
+const NOTES=PAGE.notes||{};
+const GLOSS=PAGE.glossary||[];
+const PROSE=PAGE.prose||[];
+const steps=PAGE.steps;
+const STORE_KEY="prw-"+(PAGE.id||location.pathname)+"-step";
+{const h=document.querySelector("body > header");if(h)document.getElementById("wrap").prepend(h);}
+const DIFFS=(()=>{const raw=JSON.parse(document.getElementById("diffdata").textContent);const out=[];let f=null;
+  for(const l of raw.split("\n")){
+    if(l.startsWith("diff --git ")){const m=l.match(/ b\/(.*)$/);f={path:m[1],from:null,lines:[],add:0,del:0,status:""};out.push(f);continue}
+    if(!f)continue;
+    if(l.startsWith("rename from "))f.from=l.slice(12);
+    else if(l.startsWith("new file"))f.status="new";
+    else if(l.startsWith("similarity index"))f.status="renamed "+l.split(" ").pop();
+    else if(/^(index |--- |\+\+\+ |rename to |deleted file)/.test(l))continue;
+    else if(l.startsWith("@@")||f.lines.length||/^[ +\-\\]/.test(l)){if(l.startsWith("+"))f.add++;else if(l.startsWith("-"))f.del++;f.lines.push(l)}
+  }return out})();
+const esc=t=>t.replace(/[&<>]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;"}[c]));
+const HL=JSON.parse(document.getElementById("hldata").textContent);
+const isDark=()=>{const t=document.documentElement.dataset.theme;return t?t==="dark":matchMedia("(prefers-color-scheme: dark)").matches};
+function renderFile(f,open){
+  const nk=Object.keys(NOTES).find(k=>f.path.endsWith(k));const notes=nk?NOTES[nk]:{};
+  if(nk)open=true;
+  const d=document.createElement("details");d.className="fd";d.open=open;
+  const name=f.from?`${f.from.split("/").pop()} → ${f.path.split("/").pop()}`:f.path.split("/").pop();
+  d.innerHTML=`<summary><span class="fn" title="${f.path}">${esc(name)}</span>${f.status?`<span class="tag">${f.status}</span>`:""}<span class="st"><span class="p">+${f.add}</span> <span class="m">−${f.del}</span></span></summary>`;
+  const hlLines=HL[f.path]?.[isDark()?"d":"l"];let li=0;const hl=t=>hlLines?hlLines[li++]:esc(t);
+  let rows="",o=0,n=0;
+  for(const l of f.lines){
+    if(l.startsWith("@@")){const m=l.match(/-(\d+)(?:,\d+)? \+(\d+)/);o=+m[1];n=+m[2];rows+=`<tr class="h"><td class="n"></td><td class="n"></td><td class="c">${esc(l)}</td></tr>`;continue}
+    if(l.startsWith("\\"))continue;
+    const c=l[0],t=l.slice(1);if(!"+- ".includes(c))continue;
+    const annot=k=>{let v=notes[k];if(!v)return;if(typeof v[0]==="string")v=[v];for(const [kind,txt] of v)rows+=`<tr class="ann"><td class="n"></td><td class="n"></td><td><div class="ann-box ${kind}"><span class="eyebrow">${kind==="flag"?"Review":"Note"}</span><div>${txt}</div></div></td></tr>`};
+    if(c==="+")rows+=`<tr class="a"><td class="n"></td><td class="n">${n++}</td><td class="c"><span class="mk">+</span>${hl(t)}</td></tr>`;
+    else if(c==="-")rows+=`<tr class="d"><td class="n">${o++}</td><td class="n"></td><td class="c"><span class="mk">-</span>${hl(t)}</td></tr>`;
+    else rows+=`<tr><td class="n">${o++}</td><td class="n">${n++}</td><td class="c"><span class="mk"> </span>${hl(t)}</td></tr>`;
+    if(c==="-")annot("-"+(o-1));else annot(n-1);
+  }
+  const w=document.createElement("div");w.className="dt";w.innerHTML=`<table>${rows||'<tr><td class="c">(rename only, no content changes)</td></tr>'}</table>`;
+  d.appendChild(w);return d;
+}
+function mountDiffs(root){
+  root.querySelectorAll(".diffs").forEach(box=>{
+    const was=new Set([...box.querySelectorAll("details.fd[open]")].map(x=>x.dataset.path));const re=box.childElementCount>0;box.innerHTML="";
+    const pats=box.dataset.files.split(",");const isTest=p=>/(Spec|Tests|Suite)\.scala$/.test(p);
+    const fs=DIFFS.filter(f=>pats.some(p=>f.path.includes(p)));
+    fs.sort((a,b)=>isTest(a.path)-isTest(b.path));
+    const tools=document.createElement("div");tools.className="diff-tools";
+    const ex=document.createElement("button");ex.textContent="Expand all";ex.onclick=()=>box.querySelectorAll("details.fd").forEach(x=>x.open=true);
+    const co=document.createElement("button");co.textContent="Collapse all";co.onclick=()=>box.querySelectorAll("details.fd").forEach(x=>x.open=false);
+    tools.append(ex,co);box.appendChild(tools);
+    fs.forEach(f=>{const el=renderFile(f,false);el.dataset.path=f.path;if(re)el.open=was.has(f.path);box.appendChild(el)});
+    if(re)markTerms(box);
+  });
+}
+
+const TERM_INDEX=(()=>{const m=new Map();for(const g of GLOSS){m.set(g[1].toLowerCase(),g);for(const a of g[2].split("|"))m.set(a.toLowerCase(),g)}return m})();
+function gotoTerm(id){show(steps.findIndex(s=>s[0]==="glossary"));requestAnimationFrame(()=>{const el=document.getElementById("g-"+id);if(el){el.scrollIntoView({block:"center"});el.classList.add("hit");setTimeout(()=>el.classList.remove("hit"),1600)}})}
+function termChip(g,inner){return `<button type="button" class="term" data-term="${g[0]}" aria-describedby="tip">${inner}</button>`}
+// 1) <code> chips whose whole text is a known term or alias; 2) first occurrence per paragraph of PAGE.prose phrases
+function markTerms(root){
+  root.querySelectorAll("p code, li code, .ann-box code, td code, label code, .hint code, .check code, .result code, .note code, h3 code").forEach(c=>{
+    if(c.closest(".term"))return;const g=TERM_INDEX.get(c.textContent.trim().toLowerCase());if(!g)return;
+    const w=document.createElement("span");w.innerHTML=termChip(g,"");const b=w.firstChild;c.replaceWith(b);b.appendChild(c);
+  });
+  if(!PROSE.length)return;
+  const re=new RegExp("\\b("+PROSE.map(p=>p.replace(/[.*+?^${}()|[\]\\-]/g,"\\$&")).join("|")+")\\b","i");
+  root.querySelectorAll("p, li, .ann-box > div").forEach(el=>{
+    const seen=new Set();
+    [...el.childNodes].forEach(n=>{
+      if(n.nodeType!==3)return;const m=n.textContent.match(re);if(!m)return;
+      const key=m[1].toLowerCase();const g=TERM_INDEX.get(key)||GLOSS.find(x=>x[1].toLowerCase().startsWith(key));
+      if(!g||seen.has(g[0]))return;seen.add(g[0]);
+      const after=n.splitText(m.index);after.textContent=after.textContent.slice(m[1].length);
+      const t=document.createElement("span");t.innerHTML=termChip(g,m[1]);n.parentNode.insertBefore(t.firstChild,after);
+    });
+  });
+}
+const tip=(()=>{const t=document.createElement("div");t.id="tip";t.setAttribute("role","tooltip");t.hidden=true;document.body.appendChild(t);return t})();
+function showTip(b){const g=GLOSS.find(x=>x[0]===b.dataset.term);if(!g)return;
+  tip.innerHTML=`<div class="tip-h"><b>${g[1]}</b><span class="eyebrow">${g[3]}</span></div><div>${g[4]}</div><div class="tip-f">Click to open in Glossary</div>`;tip.hidden=false;
+  const r=b.getBoundingClientRect(),w=Math.min(340,innerWidth-32);tip.style.width=w+"px";
+  let x=Math.min(Math.max(16,r.left),innerWidth-w-16),y=r.bottom+8;tip.style.left=x+"px";tip.style.top=y+"px";
+  const h=tip.offsetHeight;if(y+h>innerHeight-8)tip.style.top=Math.max(8,r.top-h-8)+"px";}
+document.addEventListener("mouseover",e=>{const b=e.target.closest(".term");if(b)showTip(b)});
+document.addEventListener("mouseout",e=>{if(e.target.closest(".term"))tip.hidden=true});
+document.addEventListener("focusin",e=>{const b=e.target.closest(".term");if(b)showTip(b);else tip.hidden=true});
+document.addEventListener("click",e=>{const b=e.target.closest(".term");if(b){tip.hidden=true;gotoTerm(b.dataset.term)}});
+addEventListener("scroll",()=>{tip.hidden=true},{passive:true,capture:true});
+function renderGlossary(root){
+  const box=root.querySelector("#glossary");if(!box)return;
+  const groups=[...new Set(GLOSS.map(g=>g[3]))];
+  box.innerHTML=`<input id="g-filter" type="search" placeholder="Filter terms" aria-label="Filter terms">`+groups.map(gr=>`<section class="g-group"><h3>${gr}</h3><dl>${GLOSS.filter(g=>g[3]===gr).map(g=>`<div class="g-row" id="g-${g[0]}" data-s="${(g[1]+" "+g[2]+" "+g[4]).toLowerCase().replace(/<[^>]+>/g,"").replace(/"/g,"")}"><dt>${g[1]}</dt><dd>${g[4]}</dd></div>`).join("")}</dl></section>`).join("");
+  const f=box.querySelector("#g-filter");f.addEventListener("input",()=>{const q=f.value.trim().toLowerCase();
+    box.querySelectorAll(".g-row").forEach(r=>r.hidden=!!q&&!r.dataset.s.includes(q));
+    box.querySelectorAll(".g-group").forEach(gr=>gr.hidden=![...gr.querySelectorAll(".g-row")].some(r=>!r.hidden));});
+}
+const tabs=document.getElementById("tabs"),panel=document.getElementById("panel");
+let cur=0;
+steps.forEach(([id,label],i)=>{const b=document.createElement("button");b.textContent=label;b.setAttribute("role","tab");b.id="tab-"+id;b.onclick=()=>show(i);tabs.appendChild(b);});
+function show(i){
+  cur=i;
+  [...tabs.children].forEach((b,j)=>b.setAttribute("aria-selected",j===i));
+  panel.innerHTML="";
+  panel.appendChild(document.getElementById("t-"+steps[i][0]).content.cloneNode(true));
+  const nav=document.createElement("div");nav.className="panel-nav";
+  const p=document.createElement("button");p.textContent="← "+(steps[i-1]?.[1]??"");p.disabled=i===0;p.onclick=()=>show(i-1);
+  const n=document.createElement("button");n.textContent=(steps[i+1]?.[1]??"")+" →";n.disabled=i===steps.length-1;n.onclick=()=>show(i+1);
+  nav.append(p,n);panel.appendChild(nav);
+  try{localStorage.setItem(STORE_KEY,i)}catch(e){}
+  mountDiffs(panel);
+  renderGlossary(panel);
+  INIT[steps[i][0]]?.(panel);
+  if(steps[i][0]!=="glossary")markTerms(panel);
+}
+let start=0;try{const s=+localStorage.getItem(STORE_KEY);if(s>=0&&s<steps.length)start=s}catch(e){}
+show(start);
+// theme switch: re-render only the diffs (highlighting differs per theme), so playground state survives
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change",()=>mountDiffs(panel));
+new MutationObserver(()=>mountDiffs(panel)).observe(document.documentElement,{attributes:true,attributeFilter:["data-theme"]});
+</script>

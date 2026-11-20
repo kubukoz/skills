@@ -1,0 +1,568 @@
+<title>PR 42 Planning Service</title>
+
+  <header>
+    <span class="eyebrow">PR #42 · feat/planning-service → main</span>
+    <h1>Personalisation planning service</h1>
+    <p class="muted">Before calling the Ranker for a shelf, the lambda now reads the latest stored personalisation attempt and decides whether to personalise again or skip. The goal is to stop re-scoring shelves that haven't changed, and to spread the work of a new ingestion run over time.</p>
+    <div class="meta"><span><b>1</b> commit</span><span><b>26</b> files</span><span><b>+1053</b> / −205</span><span>commit <b class="mono">3e7c1b9</b></span></div>
+  </header>
+
+<template id="t-glossary">
+  <h2>Glossary</h2>
+  <p>Terms used in the PR and in these notes. Underlined terms elsewhere on the page show their definition on hover or focus. Clicking one brings you here.</p>
+  <div id="glossary"></div>
+</template>
+
+<template id="t-overview">
+  <h2>The big picture</h2>
+  <p>Each shelf used to go straight to the Ranker. A planning step now runs first:</p>
+  <div class="flow">
+    <span class="box">ActivityEventHandler</span><span class="arrow">→</span>
+    <span class="box">ShelfRanker.rerankShelves</span><span class="arrow">→</span>
+    <span class="box new">PersonalisationPlanningService.plan</span><span class="arrow">→</span>
+    <span class="box new">PersonalisationReader.latestAttempt</span><span class="arrow">→</span>
+    <span class="box">Aurora ∥ Dynamo</span>
+  </div>
+  <p>If the plan is <code>Personalise</code>, the old flow runs (fetch baseline, pick seed, call the Ranker, store). If it's <code>Noop(reason)</code>, the shelf is logged, counted in a metric and skipped.</p>
+  <h3>Reading order</h3>
+  <div class="tablewrap"><table>
+    <tr><th>Step</th><th>What</th><th>Weight</th></tr>
+    <tr><td>Planning logic</td><td>New decision service. The core of the PR.</td><td>Main change</td></tr>
+    <tr><td>Reader</td><td>New read side over both stores, Aurora first.</td><td>Main change</td></tr>
+    <tr><td>Scorer</td><td>Wires the plan in, splits <code>executeAndStore</code>, changes which experiments get stored.</td><td>Main change</td></tr>
+    <tr><td>Config, metrics, wiring</td><td>Two new env vars, a skip counter, AppResource changes.</td><td>Supporting</td></tr>
+    <tr><td>Renames and moves</td><td><code>ShelfRanking→ShelfRanker</code>, client renames, <code>ShelfOutcome</code> package move, experiment types unified.</td><td>Mechanical</td></tr>
+    <tr><td>Tests</td><td>New specs for planner and reader, scorer specs extended, IT updated.</td><td>Supporting</td></tr>
+  </table></div>
+</template>
+
+<template id="t-planner">
+  <h2>Planning logic</h2>
+  <p>Given the current <code>runId</code>, the newest feedback timestamp and the assigned experiments, compare against the latest stored attempt. Try it below. The checks run in the same order as the code, and the diff underneath has notes on the lines that matter.</p>
+  <div class="sim">
+    <div class="controls">
+      <div class="field">
+        <label for="s-stored">Stored attempt</label>
+        <select id="s-stored"><option value="some">Exists for this customer + shelf</option><option value="none">None in either store</option></select>
+      </div>
+      <div class="field">
+        <label for="s-exp">Experiments</label>
+        <select id="s-exp"><option value="same">Same as stored</option><option value="diff">Different from stored</option></select>
+      </div>
+      <div class="field">
+        <label for="s-fb">Feedback timestamp (current vs stored)</label>
+        <select id="s-fb">
+          <option value="same">Both set, current not newer</option>
+          <option value="newer">Both set, current is newer</option>
+          <option value="storedNone">Current set, stored is None</option>
+          <option value="curNone">Current is None</option>
+        </select>
+      </div>
+      <div class="field">
+        <label for="s-run">runId vs stored runId</label>
+        <select id="s-run"><option value="same">Same</option><option value="newer">Newer</option><option value="older">Older</option></select>
+      </div>
+      <div class="field" id="f-age">
+        <label for="s-age">Time since new runId (now − runId)</label>
+        <div class="range-row"><input type="range" id="s-age" min="0" max="320" step="5" value="240"><output id="o-age">240 min</output></div>
+      </div>
+      <div class="field" id="f-jit">
+        <label for="s-jit">Random jitter drawn this time</label>
+        <div class="range-row"><input type="range" id="s-jit" min="0" max="60" step="1" value="30"><output id="o-jit">30 min</output></div>
+        <span class="hint">Defaults: back-off 220 min, roll-out 60 min. Jitter is drawn from [0, roll-out).</span>
+      </div>
+    </div>
+    <div class="trace" id="trace"></div>
+  </div>
+
+  <div class="diffs" data-files="service/PersonalisationPlanningService.scala,service/PersonalisationPlanningServiceSpec.scala"></div>
+</template>
+
+<template id="t-reader">
+  <h2>Reader</h2>
+  <p><code>PersonalisationReader</code> mirrors <code>PersonalisationStore</code> on the read side. It maps both backends into one <code>LatestAttempt</code> shape, and <code>both</code> combines them with Aurora as primary.</p>
+
+  <div class="diffs" data-files="repository/PersonalisationReader.scala,repository/PersonalisationReaderSpec.scala"></div>
+</template>
+
+<template id="t-scorer">
+  <h2>Scorer</h2>
+  <p>Besides the rename from <code>ShelfRanking</code>, there are three real changes: the plan gates each shelf, the stored experiments are now the input experiments, and the Ranker response handling moved into <code>interpret</code>.</p>
+
+  <div class="diffs" data-files="service/ShelfRanker.scala,repository/PersonalisationStore.scala,service/ActivityEventHandler.scala,service/ShelfRankerSpec.scala"></div>
+</template>
+
+<template id="t-config">
+  <h2>Config, metrics, wiring</h2>
+  <p>Two new env vars feed the planner, a skip counter is added, and AppResource builds the reader and planner.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Env var</th><th>Default</th><th>Type</th></tr>
+    <tr><td class="mono">PERSONALISATION_RUN_ID_BACKOFF_DURATION</td><td class="mono">220.minutes</td><td><code>BackOffDuration</code> (opaque)</td></tr>
+    <tr><td class="mono">PERSONALISATION_RUN_ID_ROLLOUT_PERIOD</td><td class="mono">1.hour</td><td><code>RollOutPeriod</code> (opaque)</td></tr>
+  </table></div>
+
+  <div class="diffs" data-files="config/RankerConfig.scala,metrics/PersonalisationMetrics.scala,resources/AppResource.scala"></div>
+</template>
+
+<template id="t-renames">
+  <h2>Renames and moves</h2>
+  <p>These are mechanical and safe to skim.</p>
+  <div class="tablewrap"><table>
+    <tr><th>Before</th><th>After</th></tr>
+    <tr><td class="mono">ShelfRanking</td><td class="mono">ShelfRanker</td></tr>
+    <tr><td class="mono">AuroraPersonalisedShelfClient</td><td class="mono">AuroraPersonalisationClient</td></tr>
+    <tr><td class="mono">DynamoPersonalisedShelfClient</td><td class="mono">DynamoPersonalisationClient</td></tr>
+    <tr><td class="mono">codecs.personalisation.aurora.ShelfOutcome</td><td class="mono">codecs.personalisation.ShelfOutcome</td></tr>
+    <tr><td class="mono">PersonalisationOutcome.experiments</td><td class="mono">PersonalisationOutcome.experimentKeyMap</td></tr>
+  </table></div>
+
+  <div class="diffs" data-files="personalisation-client/,personalisation-codecs/,repository/PersonalisationStoreSpec.scala"></div>
+</template>
+
+<template id="t-tests">
+  <h2>Integration tests</h2>
+  <p>The unit specs are shown next to the code they test in the earlier tabs. This tab covers the integration tests, which mostly follow the renames. There's one new end-to-end case.</p>
+  <div class="note"><span class="eyebrow">Gap</span>
+    <p>No test covers a newer runId inside the back-off window that also has new feedback. That case should personalise straight away. The code handles it because the feedback check comes first, but nothing pins that order down.</p>
+  </div>
+
+  <div class="diffs" data-files="integration-tests/"></div>
+</template>
+
+<script id="page" type="application/json">
+{
+ "id": "pr42",
+ "steps": [
+  [
+   "overview",
+   "Overview"
+  ],
+  [
+   "planner",
+   "Planning logic"
+  ],
+  [
+   "reader",
+   "Reader"
+  ],
+  [
+   "scorer",
+   "Scorer"
+  ],
+  [
+   "config",
+   "Config & wiring"
+  ],
+  [
+   "renames",
+   "Renames"
+  ],
+  [
+   "tests",
+   "Tests"
+  ],
+  [
+   "glossary",
+   "Glossary"
+  ]
+ ],
+ "prose": [
+  "Ranker",
+  "back-off",
+  "roll-out",
+  "jitter",
+  "seed",
+  "baseline",
+  "pool id",
+  "run ids",
+  "dual-write"
+ ],
+ "notes": {
+  "service/PersonalisationPlanningService.scala": {
+   "42": [
+    "flag",
+    "The stored <code>outcome<\/code> isn't used yet. When this TODO is done, an <code>UnrecognisedSeed<\/code> attempt on the same model version could be skipped instead of retried."
+   ],
+   "53": [
+    "note",
+    "Nothing stored in either store means this is the first attempt, so it always personalises."
+   ],
+   "55": [
+    "flag",
+    "Compares run ids numerically. An older runId (for example a late event from a previous run) ends up as <code>NoChange<\/code>."
+   ],
+   "57": [
+    "note",
+    "If the event has no feedback timestamp, it never counts as newer feedback. If the stored attempt has none and the event does, it does count."
+   ],
+   "62": [
+    "note",
+    "Experiment or feedback changes skip the back-off completely, even if the new run is only minutes old. The runId check is only reached when nothing else changed."
+   ],
+   "76": [
+    "flag",
+    "The jitter is drawn again on every event, so it isn't a fixed slot per customer. A customer with many events in the window tends to get through sooner than one with few. Hashing the customer id would give a stable slot."
+   ],
+   "78": [
+    "flag",
+    "This treats <code>runId<\/code> as epoch seconds. That's an implicit contract between the shelf builder and this lambda, and it deserves a comment or its own type."
+   ]
+  },
+  "service/PersonalisationPlanningServiceSpec.scala": {
+   "105": [
+    "note",
+    "Covers the wait window. The next test covers the case after the window."
+   ]
+  },
+  "repository/PersonalisationReader.scala": {
+   "43": [
+    "note",
+    "<code>LatestAttempt<\/code> is the common shape for both stores. The planner only needs runId, experiments and lastFeedbackTs; the other fields are there for the TODO and for the disagreement log."
+   ],
+   "55": [
+    "note",
+    "Each Dynamo row variant maps to a <code>ShelfOutcome<\/code>. This is why <code>ShelfOutcome<\/code> moved out of the <code>aurora<\/code> package."
+   ],
+   "102": [
+    "flag",
+    "A failed read in either store fails the plan. The scorer then logs it and skips the shelf, so a Dynamo outage blocks personalisation even when Aurora is healthy. That's the safe choice, but it should be deliberate."
+   ],
+   "113": [
+    "flag",
+    "Compares the whole value, including <code>poolId<\/code>. Both stores get their pool id from the same key in <code>PersonalisationStore.both<\/code>, so they should match. Worth confirming."
+   ]
+  },
+  "repository/PersonalisationReaderSpec.scala": {
+   "227": [
+    "note",
+    "This test pins down the fail-if-either-fails behaviour flagged above."
+   ]
+  },
+  "service/ShelfRanker.scala": {
+   "30": [
+    "note",
+    "The Smithy experiment types are aliased. The domain types from <code>shop.domain.types<\/code> are used internally and converted at the edges with <code>toExperiments<\/code> / <code>toSmithy<\/code> (further down)."
+   ],
+   "95": [
+    "note",
+    "Converted once at the entry point, so the planner and storage both see domain types."
+   ],
+   "127": [
+    "note",
+    "The pool id is now generated before the seed match, so one is created even when there's no seed. That's harmless."
+   ],
+   "147": [
+    "note",
+    "The planning gate. A <code>Noop<\/code> logs at info level and bumps <code>skipped.count<\/code> with the reason. <code>Personalise<\/code> runs the old flow."
+   ],
+   "153": [
+    "note",
+    "The error handler now wraps planning as well, so a failed reader call skips this shelf and the others still run."
+   ],
+   "171": [
+    "flag",
+    "Previously this stored <code>output.exposedExperiments<\/code>. The planner compares against the next event's <em>assigned<\/em> experiments, so storing only the Ranker's subset would make every such customer look changed forever. Check whether anything downstream relied on this field meaning \"exposed\"."
+   ],
+   "182": [
+    "note",
+    "Moved out of <code>executeAndStore<\/code> unchanged: the same warnings, metrics and result."
+   ],
+   "235": [
+    "note",
+    "Uses the <code>Random[F]<\/code> context bound instead of the old implicit parameter."
+   ]
+  },
+  "repository/PersonalisationStore.scala": {
+   "49": [
+    "note",
+    "Renamed from <code>experiments<\/code>, and it now holds domain types directly. The conversion that used to sit in this class moved into the scorer."
+   ]
+  },
+  "service/ShelfRankerSpec.scala": {
+   "388": [
+    "note",
+    "New tests for the planner integration start here. A no-op plan, the skip metric's reason tag, and a planning failure that's isolated to one shelf."
+   ]
+  },
+  "config/RankerConfig.scala": {
+   "46": [
+    "note",
+    "<code>Random.betweenLong(0, 0)<\/code> would throw, so the roll-out period has to be more than 0 seconds."
+   ],
+   "63": [
+    "flag",
+    "Read as <code>Duration<\/code>, which allows <code>Duration.Inf<\/code>. <code>Inf.toSeconds<\/code> throws, so validation would fail with an exception instead of a <code>ConfigError<\/code>. <code>FiniteDuration<\/code> avoids that. The back-off also isn't validated, so a negative value would be accepted."
+   ]
+  },
+  "metrics/PersonalisationMetrics.scala": {
+   "37": [
+    "note",
+    "Tagged <code>reason:no_change<\/code> or <code>reason:awaiting_run_id_rollout<\/code>."
+   ]
+  },
+  "resources/AppResource.scala": {
+   "163": [
+    "note",
+    "Aurora is primary, and Dynamo is the fallback when Aurora has nothing."
+   ],
+   "284": [
+    "note",
+    "The repository and the read client share one pooled session."
+   ]
+  },
+  "it/ShelfRankerTests.scala": {
+   "248": [
+    "note",
+    "The end-to-end check of the main goal. A replay with the same runId and no new feedback doesn't call the Ranker again."
+   ]
+  }
+ },
+ "glossary": [
+  [
+   "customer",
+   "Customer",
+   "customerId|CustomerId",
+   "Domain",
+   "A shopper. Personalisation is stored and looked up per customer and shelf."
+  ],
+  [
+   "shelf",
+   "Shelf",
+   "shelfId|ShelfId",
+   "Domain",
+   "A curated group of books with baseline scores. Shelves come from the shelf builder, and the lambda picks the ones that best match a customer."
+  ],
+  [
+   "run",
+   "Run / runId",
+   "runId|RunId|run id|run ids|runIdChanged",
+   "Domain",
+   "One catalog build written to the catalog database by the shelf-builder job. The lambda always uses the latest completed run. The planner assumes the id is an epoch-seconds timestamp (the spec builds it that way), which isn't stated anywhere in the code."
+  ],
+  [
+   "baseline",
+   "Baseline candidates",
+   "baseline|baseline candidates",
+   "Domain",
+   "The unpersonalised books on a shelf for a run, with their original scores, read from the catalog database. The Ranker rescores these."
+  ],
+  [
+   "ranker",
+   "Ranker",
+   "Ranker|ranker|ShelfRanker",
+   "Domain",
+   "The external ranking service. Given a seed, the customer's ratings and the baseline candidates, it returns personalised scores."
+  ],
+  [
+   "seed",
+   "Seed",
+   "seed|sourceEntityId",
+   "Domain",
+   "The book used as context for a Ranker call. It's picked at random from the books on the shelf that the customer rated highly. A shelf with no such book has no seed and is skipped."
+  ],
+  [
+   "pool",
+   "Pool / poolId",
+   "poolId|PoolId|pool|pool id",
+   "Domain",
+   "The result of one the Ranker call for one (customer, run, shelf), stored as a set of personalised candidates. Each write gets a fresh random UUID."
+  ],
+  [
+   "attempt",
+   "Attempt / LatestAttempt",
+   "LatestAttempt|latestAttempt|attempt|stored attempt",
+   "Domain",
+   "The newest stored personalisation result for a customer and shelf, whatever the outcome. It's new in this PR and is the common shape both stores are read into."
+  ],
+  [
+   "outcome",
+   "ShelfOutcome",
+   "ShelfOutcome|outcome",
+   "Domain",
+   "How an attempt ended: <code>personalised<\/code>, <code>insufficient_feedback<\/code> or <code>unrecognised_seed<\/code>."
+  ],
+  [
+   "unrecognised",
+   "UnrecognisedSeed",
+   "UnrecognisedSeed",
+   "Domain",
+   "The Ranker didn't know the seed entity, so no scores were returned. The result is still stored, so the attempt is recorded."
+  ],
+  [
+   "insufficient",
+   "InsufficientFeedback",
+   "InsufficientFeedback",
+   "Domain",
+   "The Ranker recognised too little of the feedback to personalise."
+  ],
+  [
+   "feedback",
+   "lastFeedbackTs",
+   "lastFeedbackTs|feedback timestamp|moreRecentFeedback",
+   "Domain",
+   "The time of the customer's newest rating (removed ratings are ignored). It's stored with each attempt, so newer feedback means the stored result is stale."
+  ],
+  [
+   "experiments",
+   "Experiments",
+   "experiments|experimentKeyMap|assignedExperiments|experimentsChanged",
+   "Domain",
+   "A/B test assignments, as experiment key → assignments. <em>Assigned<\/em> means everything the customer is in, which is what's sent to the Ranker. <em>Exposed<\/em> means the subset the Ranker reports it used. This PR stores assigned instead of exposed."
+  ],
+  [
+   "plan",
+   "Plan",
+   "Plan|Plan.Personalise|Personalise|Noop",
+   "Planner",
+   "The planner's decision for one shelf: <code>Personalise<\/code> (call the Ranker) or <code>Noop(reason)<\/code> (skip it)."
+  ],
+  [
+   "skip",
+   "SkipReason",
+   "SkipReason|NoChange|no_change|AwaitingRunIdRollOut|awaiting_run_id_rollout",
+   "Planner",
+   "Why a shelf was skipped. <code>no_change<\/code> means nothing relevant changed since the stored attempt. <code>awaiting_run_id_rollout<\/code> means a new run exists but this event falls inside the staggered window."
+  ],
+  [
+   "backoff",
+   "Back-off",
+   "back-off|BackOffDuration|runIdBackOff",
+   "Planner",
+   "How long after a new run starts before anyone is moved onto it (default 220 minutes). The TODO suggests it's meant to cover how long a catalog build takes."
+  ],
+  [
+   "rollout",
+   "Roll-out period",
+   "roll-out|RollOutPeriod|runIdRollOutPeriod",
+   "Planner",
+   "The window after the back-off during which customers are spread onto the new run (default 1 hour). It must be more than 0 seconds."
+  ],
+  [
+   "jitter",
+   "Jitter",
+   "jitter|randomJitter",
+   "Planner",
+   "A random number of seconds in [0, roll-out) added to the back-off. It's drawn again on every event, not fixed per customer."
+  ],
+  [
+   "aurora",
+   "Personalisation Aurora",
+   "Aurora",
+   "Storage",
+   "The Postgres store for personalisation results. It's configured separately from the catalog database. In this PR it's the primary for reads."
+  ],
+  [
+   "dynamo",
+   "Personalisation Dynamo",
+   "Dynamo|DynamoDB",
+   "Storage",
+   "The personalised shelf candidates DynamoDB table, written alongside Aurora with a TTL. In this PR it's the fallback for reads."
+  ],
+  [
+   "both",
+   "Dual write / dual read",
+   "both|PersonalisationStore.both|PersonalisationReader.both|dual-write",
+   "Storage",
+   "Writes go to both stores in parallel, and both run to completion. The new reader also reads both: Aurora's answer wins, it logs a warning if the two disagree, and it fails if either read fails."
+  ],
+  [
+   "prune",
+   "Prune",
+   "prune|maxRunIdsStored",
+   "Storage",
+   "After writing, the oldest runs for a customer are deleted so that only <code>maxRunIdsStored<\/code> remain in Aurora."
+  ],
+  [
+   "guard",
+   "RegenerationGuard",
+   "RegenerationGuard",
+   "Domain",
+   "An existing, separate check that skips regenerating the customer → shelf mapping when it's already fresh for the run. The planner is a similar idea one level down, for personalisation."
+  ],
+  [
+   "opaque",
+   "opaque type",
+   "opaque type|opaque",
+   "Scala",
+   "A Scala 3 type alias that's only transparent inside its defining scope. <code>BackOffDuration<\/code> and <code>RollOutPeriod<\/code> are both <code>Duration<\/code> underneath, but can't be mixed up."
+  ],
+  [
+   "ciris",
+   "ConfigValue",
+   "ConfigValue|ConfigError",
+   "Scala",
+   "ciris's description of how to load a config value. <code>flatMap(validate)<\/code> lets loading fail with a <code>ConfigError<\/code>."
+  ],
+  [
+   "partupled",
+   "parTupled",
+   "parTupled|parMapN",
+   "Scala",
+   "cats: runs the effects in parallel and combines the results. If one fails, the combined effect fails and the other is cancelled."
+  ],
+  [
+   "whena",
+   "whenA",
+   "whenA",
+   "Scala",
+   "cats: runs the effect only when the condition is true, otherwise does nothing."
+  ],
+  [
+   "clockrandom",
+   "Clock / Random",
+   "Clock|Random|Clock[F]|Random[F]",
+   "Scala",
+   "cats-effect type classes for the current time and random numbers. Taking them as context bounds lets the specs control both."
+  ]
+ ]
+}
+</script>
+
+<script>
+window.PAGE_INIT={
+planner(root){
+  const $=id=>document.getElementById(id);
+  const ids=["s-stored","s-exp","s-fb","s-run","s-age","s-jit"];
+  ids.forEach(id=>$(id).addEventListener("input",run));
+  run();
+  function run(){
+    const BACK=220,ROLL=60;
+    const stored=$("s-stored").value,exp=$("s-exp").value,fb=$("s-fb").value,rn=$("s-run").value;
+    const age=+$("s-age").value,jit=+$("s-jit").value;
+    $("o-age").textContent=age+" min";$("o-jit").textContent=jit+" min";
+    const showRun=stored==="some"&&rn==="newer";
+    $("f-age").hidden=!showRun;$("f-jit").hidden=!showRun;
+    const rows=[];let result=null;
+    const row=(state,label,detail)=>rows.push(`<div class="check ${state}"><span class="dot">${state==="yes"?"✓":state==="no"?"–":"·"}</span><div>${label}${detail?`<div class="muted mono" style="font-size:12px">${detail}</div>`:""}</div></div>`);
+    if(stored==="none"){row("yes","No stored attempt","case None");result=["go","Personalise"];}
+    else{
+      row("no","Stored attempt exists","case Some(attempt)");
+      const ec=exp==="diff";
+      const mf=fb==="newer"||fb==="storedNone";
+      row(ec?"yes":"no","experimentsChanged = "+ec,"experiments =!= attempt.experimentKeyMap");
+      row(mf?"yes":"no","moreRecentFeedback = "+mf,{same:"(Some, Some) → !isAfter",newer:"(Some, Some) → isAfter",storedNone:"(Some(_), None) → true",curNone:"(None, _) → false"}[fb]);
+      if(ec||mf){row("na","runId check not reached","");result=["go","Personalise"];}
+      else{
+        const rc=rn==="newer";
+        row(rc?"yes":"no","runIdChanged = "+rc,"runId.value > attempt.runId.value");
+        if(!rc)result=["stop","Noop(NoChange)","no_change"];
+        else{
+          const ok=age>BACK+jit;
+          row(ok?"yes":"no",`${age} > ${BACK} + ${jit} → ${ok}`,"now − runId > backOff + jitter");
+          result=ok?["go","Personalise"]:["stop","Noop(AwaitingRunIdRollOut)","awaiting_run_id_rollout"];
+        }
+      }
+    }
+    let html=rows.join("");
+    html+=`<div class="result ${result[0]}">${result[1]}${result[2]?` <small>skipped.count reason:${result[2]}</small>`:` <small>→ fetch baseline, call the Ranker, store</small>`}</div>`;
+    if(showRun){
+      const max=320,pct=v=>(v/max*100)+"%";
+      html+=`<div class="bar" aria-hidden="true"><div class="seg back" style="left:0;width:${pct(BACK)}"></div><div class="seg roll" style="left:${pct(BACK)};width:${pct(ROLL)}"></div><div class="seg after" style="left:${pct(BACK+ROLL)};right:0"></div><div class="now" style="left:${pct(age)}"></div></div>
+      <div class="bar-labels"><span>runId</span><span>220 back-off ends</span><span>280 everyone through</span></div>
+      <p class="muted" style="font-size:12px">Between 220 and 280 minutes the result depends on that event's jitter. A later event draws a new value.</p>`;
+    }
+    $("trace").innerHTML=html;
+  }
+}
+};
+</script>
