@@ -1,4 +1,4 @@
-# claude-skills
+# skills
 
 Personal [Claude Code](https://claude.com/claude-code) skills.
 
@@ -10,8 +10,8 @@ Personal [Claude Code](https://claude.com/claude-code) skills.
 ## Install
 
 ```sh
-git clone git@github.com:kubukoz/claude-skills.git ~/projects/claude-skills
-~/projects/claude-skills/install.sh
+git clone git@github.com:kubukoz/skills.git ~/projects/skills
+~/projects/skills/install.sh
 ```
 
 `install.sh` symlinks each skill directory into `~/.claude/skills/`. Claude Code reads the skills
